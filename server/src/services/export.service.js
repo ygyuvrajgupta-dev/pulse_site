@@ -7,7 +7,7 @@ import prisma from '../config/db.js';
  */
 export async function exportToPDF(req, res, next) {
   try {
-    const { type, data, title } = req.body;
+    const { type, data, title } = req.body || {};
     
     // In production, you would use a library like pdfkit or puppeteer
     // For now, we'll return a JSON response that can be used by frontend
@@ -28,7 +28,7 @@ export async function exportToPDF(req, res, next) {
  */
 export async function exportToExcel(req, res, next) {
   try {
-    const { type, data, title } = req.body;
+    const { type, data, title } = req.body || {};
     
     // In production, you would use exceljs or xlsx library
     // For now, we'll return a JSON response that can be used by frontend

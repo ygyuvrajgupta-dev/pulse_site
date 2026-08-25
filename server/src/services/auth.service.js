@@ -52,6 +52,7 @@ export async function login(email, password, rememberMe = false) {
       name: user.name,
       role: user.role,
       employee: user.employee,
+      mustChangePassword: Boolean(user.mustChangePassword),
     },
     tokens,
   };

@@ -11,10 +11,15 @@ import {
   exportSites,
 } from "../services/export.service.js";
 import { protect } from "../middleware/auth.middleware.js";
+import {
+  resolveAccess,
+  requirePanel,
+} from "../middleware/access.middleware.js";
 
 const router = Router();
 
-router.use(protect);
+// Exports expose business data -> require at least READ on the Reports panel
+router.use(protect, resolveAccess, requirePanel("reports", "READ"));
 
 // Generic export endpoints
 router.get("/pdf", exportToPDF);

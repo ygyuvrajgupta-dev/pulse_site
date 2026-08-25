@@ -15,6 +15,10 @@ import {
   deleteMilestone,
 } from "../services/milestone.service.js";
 import { protect } from "../middleware/auth.middleware.js";
+import {
+  resolveAccess,
+  requirePanelAuto,
+} from "../middleware/access.middleware.js";
 
 /**
  * Project routes.
@@ -32,8 +36,9 @@ import { protect } from "../middleware/auth.middleware.js";
  */
 const router = Router();
 
-// All routes require authentication
-router.use(protect);
+// All routes require authentication + Project panel access
+// (READ for GETs, WORK for mutations; admins bypass)
+router.use(protect, resolveAccess, requirePanelAuto("project"));
 
 // Project CRUD
 router.get("/", getProjects);

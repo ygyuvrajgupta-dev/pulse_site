@@ -55,10 +55,34 @@ import {
   updateBranding,
 } from "../services/branding.service.js";
 
+// Access control
+import {
+  getMyAccess,
+  getAccessMeta,
+  getUserAccess,
+  replaceUserSites,
+  upsertUserPanels,
+} from "../contoller/access.controller.js";
+
 const router = Router();
 
 // All routes require authentication
 router.use(protect);
+
+// ============================================
+// Access (any authenticated company user)
+// ============================================
+
+router.get("/access/me", getMyAccess);
+
+// ============================================
+// Organization management - ADMIN ONLY.
+// Everything mounted below this line requires the org ADMIN role
+// ('owner' or 'admin'). This closes a prior gap where any active
+// company user could manage users, roles, employees, etc.
+// ============================================
+
+router.use(authorize("owner", "admin"));
 
 // ============================================
 // Dashboard & Profile
@@ -133,5 +157,27 @@ router.put("/modules/:id", updateModuleSettings);
 
 router.get("/branding", getBranding);
 router.put("/branding", updateBranding);
+
+// ============================================
+// Access Management (ADMIN ONLY)
+// ============================================
+
+router.get("/users/:id/access", getUserAccess);
+router.get("/access/meta", getAccessMeta);
+router.put(
+  "/users/:id/sites",
+  [body("siteIds").optional().isArray()],
+  replaceUserSites
+);
+router.put(
+  "/users/:id/panels",
+  [
+    body("permissions").isArray().withMessage("permissions[] payload required"),
+    body("permissions.*.siteId").notEmpty().isString(),
+    body("permissions.*.panelKey").notEmpty().isString(),
+    body("permissions.*.level").isIn(["NONE", "READ", "WORK"]),
+  ],
+  upsertUserPanels
+);
 
 export default router;

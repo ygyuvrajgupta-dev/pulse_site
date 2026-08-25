@@ -1,5 +1,9 @@
 import { Router } from 'express';
 import { protect } from '../middleware/auth.middleware.js';
+import {
+  resolveAccess,
+  requirePanelAuto,
+} from '../middleware/access.middleware.js';
 
 // Import controllers
 import {
@@ -59,8 +63,9 @@ import {
 
 const router = Router();
 
-// All routes require authentication
-router.use(protect);
+// All routes require authentication + CRM panel access
+// (READ for GETs, WORK for POST/PUT/PATCH/DELETE; admins bypass)
+router.use(protect, resolveAccess, requirePanelAuto('crm'));
 
 // ============================================
 // Leads

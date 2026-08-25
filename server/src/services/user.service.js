@@ -1,8 +1,28 @@
+import crypto from 'crypto';
 import { response } from '../utils/response.js';
 import { AppError } from '../middleware/errorHandler.js';
 import prisma from '../config/db.js';
 import { hashPassword } from '../utils/hashPassword.js';
 import sendEmail from '../utils/sendEmail.js';
+import {
+  assertSitesInCompany,
+  resolvePanelIds,
+  normalizeLevel,
+} from './access.service.js';
+
+/**
+ * Strip sensitive fields before any user record leaves the API.
+ */
+function sanitizeUser(user) {
+  if (!user) return user;
+  const { password, passwordResetToken, passwordResetExpires, ...safe } = user;
+  return safe;
+}
+
+/** URL-safe temporary password (shared with the admin exactly once). */
+function generateTempPassword() {
+  return crypto.randomBytes(9).toString('base64url');
+}
 
 /**
  * Get all users for a company
@@ -44,7 +64,7 @@ export async function getUsers(req, res, next) {
     ]);
 
     return response.success(res, {
-      users,
+      users: users.map(sanitizeUser),
       pagination: {
         page,
         limit,
@@ -77,19 +97,41 @@ export async function getUserById(req, res, next) {
       throw new AppError('User not found', 404);
     }
 
-    return response.success(res, user);
+    return response.success(res, sanitizeUser(user));
   } catch (error) {
     next(error);
   }
 }
 
 /**
- * Create a new user
+ * Create a new user.
+ * ADMIN payload: email, name, password? | generatePassword?, phone?, roleId?,
+ *                status?, jobTitle? ("job purpose"), departmentId?,
+ *                siteIds?: string[], permissions?: [{siteId, panelKey, level}]
+ * When no password is supplied a temporary one is generated, returned ONCE in
+ * this response only, and the user must change it at first login
+ * (mustChangePassword=true).
  */
 export async function createUser(req, res, next) {
   try {
     const companyId = req.user.companyId;
-    const { email, password, name, phone, roleId, status } = req.body;
+    const {
+      email,
+      password,
+      name,
+      phone,
+      roleId,
+      status,
+      avatar,
+      jobTitle,
+      departmentId,
+      siteIds = [],
+      permissions = [],
+    } = req.body;
+
+    if (!email || !name) {
+      throw new AppError('Email and name are required', 400);
+    }
 
     // Check if user already exists
     const existingUser = await prisma.user.findUnique({ where: { email } });
@@ -97,22 +139,80 @@ export async function createUser(req, res, next) {
       throw new AppError('User with this email already exists', 409);
     }
 
-    const hashedPassword = await hashPassword(password);
+    if (!password && req.body.generatePassword === false) {
+      throw new AppError('Provide a password or allow generation', 400);
+    }
 
-    const user = await prisma.user.create({
-      data: {
-        email,
-        password: hashedPassword,
-        name,
-        phone,
-        companyId,
-        roleId,
-        status: status || 'ACTIVE',
-      },
-      include: { role: true },
+    const tempPassword = password || generateTempPassword();
+    const hashedPassword = await hashPassword(tempPassword);
+
+    // Validate sites belong to this org; resolve panel keys up front so the
+    // transaction below never fails halfway through.
+    const validSites = await assertSitesInCompany(companyId, siteIds);
+    const assignedSiteIds = validSites.map((s) => s.id);
+    const panelMap = await resolvePanelIds(permissions.map((p) => p.panelKey));
+    const normalizedPerms = permissions
+      .filter((p) => normalizeLevel(p.level) !== 'NONE' && assignedSiteIds.includes(p.siteId))
+      .map((p) => ({
+        siteId: p.siteId,
+        panelId: panelMap[p.panelKey],
+        level: normalizeLevel(p.level),
+      }));
+
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          email,
+          password: hashedPassword,
+          name,
+          phone,
+          avatar,
+          companyId,
+          roleId: roleId || null,
+          status: status || 'ACTIVE',
+          mustChangePassword: !password,
+        },
+        include: { role: true },
+      });
+
+      if (jobTitle || departmentId) {
+        await tx.employee.create({
+          data: {
+            userId: created.id,
+            companyId,
+            jobTitle: jobTitle || null,
+            departmentId: departmentId || null,
+          },
+        });
+      }
+
+      if (assignedSiteIds.length) {
+        await tx.userSiteAssignment.createMany({
+          data: assignedSiteIds.map((siteId) => ({
+            userId: created.id,
+            siteId,
+            assignedById: req.user.id,
+          })),
+        });
+      }
+
+      if (normalizedPerms.length) {
+        await tx.userPermission.createMany({
+          data: normalizedPerms.map((p) => ({ ...p, userId: created.id })),
+        });
+      }
+
+      return created;
     });
 
-    return response.success(res, user, 'User created successfully', 201);
+    const safe = sanitizeUser(user);
+    // The temporary password is returned exactly once, to the admin only.
+    return response.success(
+      res,
+      password ? { user: safe } : { user: safe, tempPassword },
+      'User created successfully',
+      201
+    );
   } catch (error) {
     next(error);
   }
@@ -141,7 +241,7 @@ export async function updateUser(req, res, next) {
       include: { role: true },
     });
 
-    return response.success(res, updatedUser, 'User updated successfully');
+    return response.success(res, sanitizeUser(updatedUser), 'User updated successfully');
   } catch (error) {
     next(error);
   }
@@ -208,7 +308,7 @@ export async function inviteUser(req, res, next) {
       console.error('Failed to send invitation email:', emailError);
     }
 
-    return response.success(res, user, 'Invitation sent successfully', 201);
+    return response.success(res, sanitizeUser(user), 'Invitation sent successfully', 201);
   } catch (error) {
     next(error);
   }

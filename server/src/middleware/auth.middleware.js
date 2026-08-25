@@ -70,6 +70,7 @@ export async function protect(req, res, next) {
         name: user.name,
         role: user.role,
         employee: user.employee,
+        mustChangePassword: Boolean(user.mustChangePassword),
       };
     }
 
